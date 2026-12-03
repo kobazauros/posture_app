@@ -594,5 +594,7 @@ def api_update_recommendations(analysis_id):
     return jsonify({'error': 'Failed to update recommendations'}), 500
 
 if __name__ == '__main__':
-    # Запуск на порту 8001
-    app.run(host='0.0.0.0', port=8001, debug=False, use_reloader=False)
+    # Запуск на порту 8001. Только локально: снаружи сайт доступен через nginx.
+    # Для теста с телефона в локальной сети можно задать FLASK_HOST=0.0.0.0.
+    host = os.getenv('FLASK_HOST', '127.0.0.1')
+    app.run(host=host, port=8001, debug=False, use_reloader=False)
