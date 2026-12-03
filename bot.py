@@ -1,3 +1,4 @@
+import html
 import telebot
 from telebot import types
 import os
@@ -71,7 +72,7 @@ def send_welcome(message):
     Отправляет пользователю персональную ссылку для открытия в СИСТЕМНОМ браузере.
     """
     user_id = message.from_user.id
-    first_name = message.from_user.first_name
+    first_name = html.escape(message.from_user.first_name or '')
 
     # Генерируем зашифрованный токен (живет до закрытия сессии)
     secure_token = encode_token(user_id)
@@ -142,13 +143,25 @@ from database import update_user_role, get_user_by_telegram_id
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith('approve_spec_') or call.data.startswith('reject_spec_'))
 def handle_specialist_approval(call):
+    # Only a user with role 'admin' may approve or reject specialists. The button
+    # alone is not proof: it can be pressed by anyone who sees the message.
+    from database import get_admins
+    admin_ids = {str(a.get('telegram_id')) for a in get_admins()}
+    if str(call.from_user.id) not in admin_ids:
+        bot.answer_callback_query(call.id, "Недостаточно прав.", show_alert=True)
+        return
+
     action, user_id_str = call.data.rsplit('_', 1)
-    user_id = int(user_id_str)
-    
+    try:
+        user_id = int(user_id_str)
+    except ValueError:
+        bot.answer_callback_query(call.id, "Некорректный запрос.")
+        return
+
     # Get user to fetch first name
     user = get_user_by_telegram_id(user_id)
-    first_name = user.get('first_name', '') if user else 'Специалист'
-    last_name = user.get('last_name', '') if user else ''
+    first_name = html.escape(user.get('first_name') or '') if user else 'Специалист'
+    last_name = html.escape(user.get('last_name') or '') if user else ''
     full_name = f"{first_name} {last_name}".strip()
 
     if action == 'approve_spec':

@@ -5,7 +5,9 @@ import base64
 import os
 import json
 import logging
+import time
 import traceback
+from threading import Lock
 from datetime import datetime
 try:
     from analyze import analyze_posture_gemini
@@ -18,7 +20,7 @@ except Exception as e:
         raise RuntimeError(f'analysis backend not available in test environment: {e}')
 
 from service import generate_pdf_from_analysis, deliver_pdf_to_telegram
-from security import decode_token, claim_token, restore_session, validate_session
+from security import claim_token, restore_session, validate_session
 from database import save_draft_analysis, update_posture_analysis_photos, update_posture_analysis_result
 from routes.auth_routes import auth_bp
 from dotenv import load_dotenv
@@ -27,11 +29,69 @@ load_dotenv()
 
 # static_folder=None: otherwise Flask exposes the whole project root under /static/
 app = Flask(__name__, static_folder=None)
+# 3-4 base64 photos per upload; anything bigger is rejected before it is parsed.
+app.config['MAX_CONTENT_LENGTH'] = 60 * 1024 * 1024
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+
+
+# Per-client request limits: (max requests, window in seconds) per endpoint.
+# In-memory and per process, which is enough for a single-process deployment.
+_RATE_LIMITS = {
+    '/session/claim': (20, 60),
+    '/session/restore': (20, 60),
+    '/session/close': (20, 60),
+    '/user/register': (10, 60),
+    '/form/save_draft': (30, 60),
+    '/upload': (10, 60),
+    '/debug/log': (30, 60),
+}
+_rate_hits = {}
+_rate_lock = Lock()
+
+
+def _client_ip():
+    """Client address; behind nginx the real one is the last X-Forwarded-For entry."""
+    forwarded = request.headers.get('X-Forwarded-For', '')
+    if forwarded:
+        return forwarded.split(',')[-1].strip()
+    return request.remote_addr or 'unknown'
+
+
+@app.before_request
+def rate_limit():
+    rule = _RATE_LIMITS.get(request.path)
+    if not rule or request.method != 'POST':
+        return None
+    limit, window = rule
+    now = time.monotonic()
+    key = (request.path, _client_ip())
+    with _rate_lock:
+        hits = [t for t in _rate_hits.get(key, []) if now - t < window]
+        if len(hits) >= limit:
+            _rate_hits[key] = hits
+            return jsonify({'status': 'error', 'message': 'Too many requests, try again later.'}), 429
+        hits.append(now)
+        _rate_hits[key] = hits
+        if len(_rate_hits) > 10000:
+            _rate_hits.clear()
+    return None
+
+
+def _int_arg(name, default, minimum=0, maximum=100):
+    """Read a bounded integer query parameter (bad input falls back to default)."""
+    try:
+        value = int(request.args.get(name, default))
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(value, maximum))
+
 
 @app.after_request
 def add_header(response):
     """Cache static assets (CSS/JS/images/WASM); disable caching for API and HTML."""
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('Referrer-Policy', 'no-referrer')
+    response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
     content_type = response.content_type or ''
     if app.debug:
         response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
@@ -117,16 +177,22 @@ def debug_log():
 
     This helps debugging issues when users can't open DevTools on their device.
     """
-    data = request.json or {}
-    client_id = data.get('client_id')
+    data = request.get_json(silent=True) or {}
+    # Only logged-in users may write to the server log, and entries are size-capped:
+    # an open endpoint here lets anyone fill the disk or forge log lines.
     session_id = data.get('session_id')
-    event = data.get('event')
-    payload = data.get('payload')
+    if not validate_session(session_id):
+        return jsonify({'status': 'error'}), 403
+    event = str(data.get('event'))[:200]
+    payload = json.dumps(data.get('payload'), ensure_ascii=False, default=str)[:2000]
     ts = datetime.now().isoformat()
     try:
         fname = os.path.join(RESULTS_FOLDER, 'client_debug_logs.txt')
+        if os.path.exists(fname) and os.path.getsize(fname) > 5 * 1024 * 1024:
+            return jsonify({'status': 'ok'})  # log full: drop silently
         with open(fname, 'a', encoding='utf-8') as f:
-            entry = {'ts': ts, 'client_id': client_id, 'session_id': session_id, 'event': event, 'payload': payload}
+            # Session/client identifiers are deliberately not stored in the log.
+            entry = {'ts': ts, 'event': event, 'payload': payload}
             f.write(json.dumps(entry, ensure_ascii=False) + '\n')
     except Exception as e:
         logger.warning('Failed to write debug log: %s', e)
@@ -167,7 +233,8 @@ def save_draft():
         else:
             return jsonify({'status': 'error', 'message': 'Failed to save draft: returned None'}), 500
     except Exception as e:
-        return jsonify({'status': 'error', 'message': f'Failed to save draft: {e}'}), 500
+        logger.exception('save_draft failed for %s: %s', uid, e)
+        return jsonify({'status': 'error', 'message': 'Failed to save draft'}), 500
 
 # ПРИЕМНИК: АНКЕТА + ФОТО
 @app.route('/upload', methods=['POST'])
@@ -178,7 +245,7 @@ def upload():
         logger.warning('Upload request received without JSON body')
         return jsonify({'status': 'error', 'message': 'No data'}), 400
 
-    logger.info("UPLOAD DATA: session_id=%s, client_id=%s, token=%s", data.get('session_id'), data.get('client_id'), data.get('token'))
+    logger.info("UPLOAD request: has_session=%s, has_client_id=%s, has_token=%s", bool(data.get('session_id')), bool(data.get('client_id')), bool(data.get('token')))
 
     session_id = data.get('session_id')
     client_id = data.get('client_id')
@@ -403,7 +470,7 @@ def upload():
         'status': 'success',
         'saved_count': len(saved_photos),
         'analysis': analysis_result,
-        'analysis_error': analysis_error,
+        'analysis_error': 'Analysis failed' if analysis_error else None,
         'pdf_report': pdf_report,
     })
 
@@ -441,9 +508,9 @@ def api_specialist_clients():
     if not user or user.get('role') not in ['specialist-approved']:
         return jsonify({'error': 'Unauthorized'}), 401
         
-    query = request.args.get('query', '')
-    limit = int(request.args.get('limit', 20))
-    offset = int(request.args.get('offset', 0))
+    query = request.args.get('query', '')[:100]
+    limit = _int_arg('limit', 20, 1, 100)
+    offset = _int_arg('offset', 0, 0, 100000)
     
     specialist_id = user['telegram_id']
     clients = database.search_specialist_clients(specialist_id, query, limit, offset)
@@ -472,9 +539,9 @@ def api_specialist_pool():
     if not user or user.get('role') not in ['specialist-approved']:
         return jsonify({'error': 'Unauthorized'}), 401
         
-    limit = int(request.args.get('limit', 20))
-    offset = int(request.args.get('offset', 0))
-    
+    limit = _int_arg('limit', 20, 1, 100)
+    offset = _int_arg('offset', 0, 0, 100000)
+
     pool = database.get_premium_pool(limit, offset)
     return jsonify({'pool': pool})
 

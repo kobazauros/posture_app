@@ -1,5 +1,5 @@
 import { state, stepLabels, isFrameMirrored } from './state.js?v=24';
-import { sendPhotosToServer } from './upload.js?v=24';
+import { sendPhotosToServer } from './upload.js?v=25';
 import { getFigureStatus } from './detector.js?v=24';
 import { bindTimerButton, handleCaptureWithTimer } from './timer.js?v=24';
 /**

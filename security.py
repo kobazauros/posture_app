@@ -3,8 +3,8 @@
 import os
 import time
 import base64
-import hashlib
 import hmac
+import secrets
 import json
 from threading import Lock
 from dotenv import load_dotenv
@@ -20,50 +20,24 @@ SESSION_REGISTRY_PATH = os.path.join(BASE_DIR, "results", "session_registry.json
 _REGISTRY_LOCK = Lock()
 
 def encode_token(user_id, lifetime_sec=None):
-    """Encode a user id into a token.
+    """Issue a random, unguessable one-time link token for a user.
 
-    If `lifetime_sec` is None the token is created without an expiry
-    marker and considered valid until the session is explicitly closed.
-    For compatibility we keep the `user_id:expires` format and use
-    expires=0 to indicate "no expiry".
+    The token carries no information: it is only valid if it matches the one
+    registered for the user (see register_token / find_user_by_token).
+    `user_id` and `lifetime_sec` are kept for call compatibility.
     """
-    if lifetime_sec is None:
-        expires = 0
-    else:
-        expires = int(time.time()) + lifetime_sec
+    return secrets.token_urlsafe(32)
 
-    # Add a random salt to ensure token uniqueness
-    salt = os.urandom(4).hex()
-    plain_text = f"{user_id}:{expires}:{salt}"
-    
-    key_hash = hashlib.sha256(SECRET_WEB_TOKEN.encode()).digest()
-    raw_bytes = plain_text.encode()
-    cipher_bytes = bytearray(b ^ key_hash[i % len(key_hash)] for i, b in enumerate(raw_bytes))
-    
-    return base64.urlsafe_b64encode(cipher_bytes).decode().replace('=', '')
 
-def decode_token(token_str):
-    """Decode a token and return the user id plus expiry timestamp."""
-    # ... твой код дешифровки (без изменений) ...
-    try:
-        rem = len(token_str) % 4
-        if rem:
-            token_str += '=' * (4 - rem)
-            
-        cipher_bytes = base64.urlsafe_b64decode(token_str.encode())
-        key_hash = hashlib.sha256(SECRET_WEB_TOKEN.encode()).digest()
-        plain_bytes = bytearray(b ^ key_hash[i % len(key_hash)] for i, b in enumerate(cipher_bytes))
-        
-        parts = plain_bytes.decode().split(':')
-        user_id = parts[0]
-        try:
-            exp_int = int(parts[1])
-        except Exception:
-            exp_int = 0
-        # exp_int == 0 means "no expiry" (token valid until explicit close)
-        return user_id, exp_int
-    except Exception:
-        return None, None
+def find_user_by_token(token):
+    """Return the user id the bot issued this token to, or None."""
+    if not token or not isinstance(token, str):
+        return None
+    registry = load_session_registry()
+    for user_id, entry in registry.items():
+        if token_matches(entry, token):
+            return user_id
+    return None
 
 
 def close_session_by_session_id(session_id):
@@ -159,7 +133,7 @@ def token_matches(entry, token):
 
 def claim_token(token, client_id=None):
     """Mark a token as claimed and create a new session id."""
-    user_id, expires = decode_token(token)
+    user_id = find_user_by_token(token)
     if not user_id:
         return None, None
 

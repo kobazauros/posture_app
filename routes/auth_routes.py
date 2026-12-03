@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
+import html
 import logging
-from security import decode_token, claim_token, restore_session, load_session_registry, save_session_registry, close_session_by_session_id, close_session_by_client_id, token_matches
+from security import find_user_by_token, claim_token, restore_session, load_session_registry, save_session_registry, close_session_by_session_id, close_session_by_client_id, token_matches
 from database import get_user_by_telegram_id, register_user, get_latest_posture_analysis
 
 logger = logging.getLogger(__name__)
@@ -16,10 +17,7 @@ def claim_session():
     if not token:
         return jsonify({'status': 'error', 'message': 'No token provided'}), 400
 
-    try:
-        user_id_decoded, _ = decode_token(token)
-    except Exception:
-        user_id_decoded = None
+    user_id_decoded = find_user_by_token(token)
 
     if user_id_decoded:
         registry = load_session_registry()
@@ -42,7 +40,7 @@ def claim_session():
             # Check if user is in Postgres
             logger.info(f"Looking up existing session user in DB by telegram_id: {user_id_decoded}")
             user = get_user_by_telegram_id(user_id_decoded)
-            logger.info(f"DB search result: {user}")
+            logger.info("DB lookup done: found=%s", user is not None)
             latest_analysis = get_latest_posture_analysis(user_id_decoded)
             
             return jsonify({
@@ -63,7 +61,7 @@ def claim_session():
 
     logger.info(f"Looking up new session user in DB by telegram_id: {user_id}")
     user = get_user_by_telegram_id(user_id)
-    logger.info(f"DB search result: {user}")
+    logger.info("DB lookup done: found=%s", user is not None)
     latest_analysis = get_latest_posture_analysis(user_id)
     
     return jsonify({
@@ -92,7 +90,7 @@ def restore_existing_session():
 
     logger.info(f"Looking up restored session user in DB by telegram_id: {user_id}")
     user = get_user_by_telegram_id(user_id)
-    logger.info(f"DB search result: {user}")
+    logger.info("DB lookup done: found=%s", user is not None)
     latest_analysis = get_latest_posture_analysis(user_id)
     
     return jsonify({
@@ -116,7 +114,7 @@ def close_session():
 
     closed = False
 
-    logger.info('session/close called with session_id=%s client_id=%s', session_id, client_id)
+    logger.info('session/close called (session_id=%s client_id=%s)', bool(session_id), bool(client_id))
     if session_id:
         closed = close_session_by_session_id(session_id)
     elif client_id:
@@ -146,7 +144,12 @@ def register_user_endpoint():
         
     if not first_name or not frontend_role:
         return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
-        
+
+    first_name = str(first_name).strip()[:100]
+    last_name = str(last_name).strip()[:100] if last_name else last_name
+    if not first_name:
+        return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
+
     # Map frontend role to database role
     # DB expects: 'client', 'specialist-pending', 'specialist-refused', 'specialist-approved', 'admin'
     db_role = 'client'
@@ -177,7 +180,7 @@ def register_user_endpoint():
                             markup.row(btn_approve, btn_reject)
                             bot.send_message(
                                 admin_id,
-                                f"🆕 <b>Зарегистрирован новый специалист:</b>\n{first_name} {last_name}",
+                                f"🆕 <b>Зарегистрирован новый специалист:</b>\n{html.escape(first_name)} {html.escape(last_name or '')}",
                                 reply_markup=markup,
                                 parse_mode="HTML"
                             )

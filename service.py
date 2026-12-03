@@ -148,6 +148,16 @@ def resize_image_maintain_aspect(image_or_path, max_width_mm, max_height_mm):
     return output, new_width, new_height
 
 
+def _esc(value):
+    """Escape text for reportlab Paragraph, which parses its input as XML-like markup.
+
+    Model output and user-supplied names must never be interpreted as markup
+    (tags such as <img src=...> would make reportlab load files).
+    """
+    from xml.sax.saxutils import escape
+    return escape(str(value if value is not None else ''))
+
+
 def generate_pdf_from_analysis(user_id, timestamp, output_filename=None):
     """
     Generate a PDF report from saved analysis files using ReportLab.
@@ -409,7 +419,7 @@ def generate_pdf_from_analysis(user_id, timestamp, output_filename=None):
     # Summary Section
     story.append(Paragraph("Резюме анализа", heading_style))
     summary = analysis.get('summary', '')
-    story.append(Paragraph(summary, body_style))
+    story.append(Paragraph(_esc(summary), body_style))
     story.append(Spacer(1, 0.3*cm))
     
     # Observations Section
@@ -425,13 +435,13 @@ def generate_pdf_from_analysis(user_id, timestamp, output_filename=None):
     }
     
     for obs_key, obs_value in observations.items():
-        label = obs_labels.get(obs_key, obs_key.capitalize())
-        story.append(Paragraph(f"<b>{label}:</b>", 
+        label = _esc(obs_labels.get(obs_key, str(obs_key).capitalize()))
+        story.append(Paragraph(f"<b>{label}:</b>",
                               ParagraphStyle('obs_title', parent=styles['Normal'],
                                            fontSize=10, fontName=bold_font,
                                            textColor=colors.HexColor('#1f4788'),
                                            wordWrap='CJK')))
-        story.append(Paragraph(obs_value, body_style))
+        story.append(Paragraph(_esc(obs_value), body_style))
         story.append(Spacer(1, 0.2*cm))
     
     story.append(Spacer(1, 0.3*cm))
@@ -442,8 +452,8 @@ def generate_pdf_from_analysis(user_id, timestamp, output_filename=None):
     
     exercises = analysis.get('recommended_exercises', [])
     for idx, exercise in enumerate(exercises, 1):
-        exercise_name = exercise.get('name', 'N/A')
-        exercise_reason = exercise.get('reason', 'N/A')
+        exercise_name = _esc(exercise.get('name', 'N/A'))
+        exercise_reason = _esc(exercise.get('reason', 'N/A'))
         
         story.append(Paragraph(f"<b>{idx}. {exercise_name}</b>", 
                               ParagraphStyle('ex_title', parent=styles['Normal'],
@@ -467,7 +477,7 @@ def generate_pdf_from_analysis(user_id, timestamp, output_filename=None):
                                        fontSize=10, fontName=bold_font,
                                        textColor=colors.HexColor('#ff6600'),
                                        wordWrap='CJK')))
-    story.append(Paragraph(disclaimer, 
+    story.append(Paragraph(_esc(disclaimer),
                           ParagraphStyle('disclaimer', parent=styles['Normal'],
                                        fontSize=9, fontName=regular_font,
                                        textColor=colors.HexColor('#333333'),
@@ -477,7 +487,7 @@ def generate_pdf_from_analysis(user_id, timestamp, output_filename=None):
     
     # Footer
     model_used = analysis.get('model_used', 'unknown')
-    story.append(Paragraph(f"Модель: {model_used}", 
+    story.append(Paragraph(f"Модель: {_esc(model_used)}",
                           ParagraphStyle('footer', parent=styles['Normal'],
                                        fontSize=8, fontName=regular_font,
                                        textColor=colors.grey,

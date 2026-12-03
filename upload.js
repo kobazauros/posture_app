@@ -260,6 +260,10 @@ export function sendPhotosToServer() {
                 // ignore
             }
 
+            // The debug endpoint requires a valid session, so remember it for the
+            // log event below before a client session is cleared.
+            const debugSessionId = state.sessionId;
+
             if (!isSpecialist) {
                 state.sessionId = null;
                 state.token = null;
@@ -272,7 +276,7 @@ export function sendPhotosToServer() {
             try {
                 const body = JSON.stringify({
                     client_id: state.clientId,
-                    session_id: state.sessionId,
+                    session_id: debugSessionId,
                     event: 'upload_sent',
                     payload: { saved_count: payload.saved_count || null }
                 });
