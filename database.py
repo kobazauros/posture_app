@@ -233,11 +233,12 @@ def save_draft_analysis(author_id, age, weight, height, gender, analysis_type='b
     finally:
         conn.close()
 
-def update_posture_analysis_photos(analysis_id, photos_count, photo_paths, session_timestamp=None):
+def update_posture_analysis_photos(analysis_id, photos_count, photo_paths, session_timestamp=None, author_id=None):
     """
     Updates the analysis record with photo information and sets status to 'uploaded'.
+    Only the author's own record is updated; returns True if a row was changed.
     """
-    if not analysis_id:
+    if not analysis_id or not author_id:
         return False
         
     conn = get_db_connection()
@@ -250,12 +251,13 @@ def update_posture_analysis_photos(analysis_id, photos_count, photo_paths, sessi
                 """
                 UPDATE posture_analyses 
                 SET photos_count = %s, photo_paths = %s, session_timestamp = %s, status = 'uploaded'
-                WHERE id = %s
+                WHERE id = %s AND author_id = %s
                 """,
-                (photos_count, json.dumps(photo_paths), session_timestamp, analysis_id)
+                (photos_count, json.dumps(photo_paths), session_timestamp, analysis_id, author_id)
             )
+            updated = cur.rowcount == 1
             conn.commit()
-            return True
+            return updated
     except Exception as e:
         logger.error(f"Error updating photos for analysis {analysis_id}: {e}")
         conn.rollback()
@@ -263,11 +265,12 @@ def update_posture_analysis_photos(analysis_id, photos_count, photo_paths, sessi
     finally:
         conn.close()
 
-def update_posture_analysis_result(analysis_id, analysis_result, status='analyzed'):
+def update_posture_analysis_result(analysis_id, analysis_result, status='analyzed', author_id=None):
     """
     Updates the analysis record with the Gemini results and sets status to 'analyzed' (or 'error').
+    Only the author's own record is updated; returns True if a row was changed.
     """
-    if not analysis_id:
+    if not analysis_id or not author_id:
         return False
         
     conn = get_db_connection()
@@ -280,12 +283,13 @@ def update_posture_analysis_result(analysis_id, analysis_result, status='analyze
                 """
                 UPDATE posture_analyses 
                 SET analysis_result = %s, status = %s
-                WHERE id = %s
+                WHERE id = %s AND author_id = %s
                 """,
-                (json.dumps(analysis_result), status, analysis_id)
+                (json.dumps(analysis_result), status, analysis_id, author_id)
             )
+            updated = cur.rowcount == 1
             conn.commit()
-            return True
+            return updated
     except Exception as e:
         logger.error(f"Error updating result for analysis {analysis_id}: {e}")
         conn.rollback()

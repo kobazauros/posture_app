@@ -23,7 +23,22 @@ function getCookie(name) {
  * @param {number} maxAgeSeconds - Cookie lifetime in seconds.
  */
 function setCookie(name, value, maxAgeSeconds) {
-    document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAgeSeconds}; samesite=lax`;
+    const secure = window.location.protocol === 'https:' ? '; secure' : '';
+    document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAgeSeconds}; samesite=lax${secure}`;
+}
+
+/**
+ * Creates an unguessable client id. The client id restores a session on its
+ * own, so it must come from a cryptographic random source, never Math.random.
+ * @returns {string} Random identifier (UUID or 32 hex characters).
+ */
+function newClientId() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        return window.crypto.randomUUID();
+    }
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /**
@@ -32,7 +47,11 @@ function setCookie(name, value, maxAgeSeconds) {
  */
 export function getOrCreateClientId() {
     try {
-        const existingClientId = getCookie(CLIENT_STORAGE_KEY) || localStorage.getItem(CLIENT_STORAGE_KEY);
+        let existingClientId = getCookie(CLIENT_STORAGE_KEY) || localStorage.getItem(CLIENT_STORAGE_KEY);
+        // Ids from the old Math.random fallback are guessable: replace them.
+        if (existingClientId && existingClientId.startsWith('client_')) {
+            existingClientId = null;
+        }
         if (existingClientId) {
             try {
                 localStorage.setItem(CLIENT_STORAGE_KEY, existingClientId);
@@ -43,9 +62,7 @@ export function getOrCreateClientId() {
             return existingClientId;
         }
 
-        const nextClientId = (window.crypto && typeof window.crypto.randomUUID === 'function')
-            ? window.crypto.randomUUID()
-            : `client_${Date.now()}_${Math.floor(Math.random() * 1000000)}`;
+        const nextClientId = newClientId();
 
         setCookie(CLIENT_STORAGE_KEY, nextClientId, 60 * 60 * 24 * 365);
         localStorage.setItem(CLIENT_STORAGE_KEY, nextClientId);
@@ -53,7 +70,7 @@ export function getOrCreateClientId() {
         return nextClientId;
     } catch (err) {
         console.warn('[auth] unable to persist client id', err);
-        const fallbackClientId = `client_${Date.now()}_${Math.floor(Math.random() * 1000000)}`;
+        const fallbackClientId = newClientId();
         state.clientId = fallbackClientId;
         return fallbackClientId;
     }

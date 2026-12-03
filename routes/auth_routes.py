@@ -1,7 +1,7 @@
 from flask import Blueprint, request, jsonify
 import html
 import logging
-from security import find_user_by_token, claim_token, restore_session, load_session_registry, save_session_registry, close_session_by_session_id, close_session_by_client_id, token_matches
+from security import find_user_by_token, claim_token, restore_session, load_session_registry, save_session_registry, close_session_by_session_id, close_session_by_client_id, token_matches, is_strong_client_id
 from database import get_user_by_telegram_id, register_user, get_latest_posture_analysis
 
 logger = logging.getLogger(__name__)
@@ -14,6 +14,8 @@ def claim_session():
     data = request.json or {}
     token = data.get('token')
     client_id = data.get('client_id')
+    if not is_strong_client_id(client_id):
+        client_id = None
     if not token:
         return jsonify({'status': 'error', 'message': 'No token provided'}), 400
 

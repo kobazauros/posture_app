@@ -122,8 +122,7 @@ def register_token(user_id, token):
 def token_matches(entry, token):
     """Return True only if `token` is exactly the token the bot issued for this entry.
 
-    Decoding a token is not proof of anything: the XOR scheme is forgeable,
-    so a token is trusted only when it matches the registered one.
+    A token is trusted only when it matches the registered one.
     """
     issued = entry.get("token") if isinstance(entry, dict) else None
     if not issued or not token:
@@ -131,8 +130,21 @@ def token_matches(entry, token):
     return hmac.compare_digest(str(issued), str(token))
 
 
+def is_strong_client_id(client_id):
+    """A client id restores a session on its own, so only accept long random ids
+    (UUID or 32+ hex chars from the browser's crypto API), never the old
+    guessable `client_<time>_<random>` format."""
+    return (
+        isinstance(client_id, str)
+        and 32 <= len(client_id) <= 64
+        and not client_id.startswith("client_")
+    )
+
+
 def claim_token(token, client_id=None):
     """Mark a token as claimed and create a new session id."""
+    if not is_strong_client_id(client_id):
+        client_id = None
     user_id = find_user_by_token(token)
     if not user_id:
         return None, None
@@ -161,7 +173,7 @@ def claim_token(token, client_id=None):
 
 def restore_session(client_id):
     """Restore a claimed session for a known client id."""
-    if not client_id:
+    if not is_strong_client_id(client_id):
         return None, None
 
     registry = load_session_registry()

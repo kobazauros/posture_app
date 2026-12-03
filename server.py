@@ -77,6 +77,12 @@ def rate_limit():
     return None
 
 
+def _one_line(value, max_len=100):
+    """Form value as a single bounded line (it is written into key: value files)."""
+    text = '' if value is None else str(value)
+    return ' '.join(text.split())[:max_len]
+
+
 def _int_arg(name, default, minimum=0, maximum=100):
     """Read a bounded integer query parameter (bad input falls back to default)."""
     try:
@@ -151,6 +157,8 @@ app.register_blueprint(auth_bp)
 PUBLIC_EXTENSIONS = {'.html', '.js', '.css', '.png', '.jpg', '.jpeg', '.svg', '.ico', '.webp'}
 PUBLIC_FILES = {'manifest.json'}
 PUBLIC_DIRS = {'manual'}
+# Leftover prototypes in the project root that must not be served.
+PRIVATE_FILES = {'test.html', 'style_old.css'}
 
 
 def _is_public_asset(path):
@@ -160,6 +168,8 @@ def _is_public_asset(path):
     if len(parts) > 1 and parts[0] not in PUBLIC_DIRS:
         return False
     name = parts[-1]
+    if len(parts) == 1 and name in PRIVATE_FILES:
+        return False
     return name in PUBLIC_FILES or os.path.splitext(name)[1].lower() in PUBLIC_EXTENSIONS
 
 
@@ -258,9 +268,13 @@ def upload():
     if not uid:
         return jsonify({'status': 'error', 'message': 'Session expired or missing. Request a new Telegram link.'}), 403
 
-    info = data.get('user_data', {})
-    images = data.get('images', [])
-    orientations = data.get('orientations', [])
+    info = data.get('user_data') or {}
+    if not isinstance(info, dict):
+        info = {}
+    images = data.get('images') or []
+    orientations = data.get('orientations') or []
+    if not isinstance(images, list) or not isinstance(orientations, list):
+        return jsonify({'status': 'error', 'message': 'Invalid payload'}), 400
     analysis_id = data.get('analysis_id')
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
 
@@ -314,14 +328,14 @@ def upload():
         with open(os.path.join(UPLOAD_FOLDER, info_filename), 'w', encoding='utf-8') as f:
             f.write(f"User ID: {uid}\n")
             f.write(f"Is Offline: {is_offline}\n")
-            f.write(f"Client First: {client_first}\n")
-            f.write(f"Client Last: {client_last}\n")
-            f.write(f"Specialist First: {specialist_first}\n")
-            f.write(f"Specialist Last: {specialist_last}\n")
-            f.write(f"Age: {info.get('age', '')}\n")
-            f.write(f"Weight: {info.get('weight', '')}\n")
-            f.write(f"Height: {info.get('height', '')}\n")
-            f.write(f"Gender: {info.get('gender', '')}\n")
+            f.write(f"Client First: {_one_line(client_first)}\n")
+            f.write(f"Client Last: {_one_line(client_last)}\n")
+            f.write(f"Specialist First: {_one_line(specialist_first)}\n")
+            f.write(f"Specialist Last: {_one_line(specialist_last)}\n")
+            f.write(f"Age: {_one_line(info.get('age', ''), 10)}\n")
+            f.write(f"Weight: {_one_line(info.get('weight', ''), 10)}\n")
+            f.write(f"Height: {_one_line(info.get('height', ''), 10)}\n")
+            f.write(f"Gender: {_one_line(info.get('gender', ''), 20)}\n")
             f.write(f"Mirrored: {any(mirrored_flags)}\n")
     except Exception as e:
         print(f"Ошибка при записи текстового файла: {e}")
@@ -404,7 +418,11 @@ def upload():
         }), 500
 
     if analysis_id:
-        update_posture_analysis_photos(analysis_id, len(saved_photos), saved_photos, ts)
+        # Only the uploader's own analysis record may be updated; a foreign or
+        # unknown id is ignored so the rest of the upload still works.
+        if not update_posture_analysis_photos(analysis_id, len(saved_photos), saved_photos, ts, author_id=uid):
+            logger.warning('Ignoring analysis_id=%s not owned by user_id=%s', analysis_id, uid)
+            analysis_id = None
 
     # 3. Анализируем осанку через Gemini и сохраняем результат
     analysis_result = None
@@ -424,7 +442,7 @@ def upload():
             json.dump(analysis_result, f, ensure_ascii=False, indent=2)
             
         if analysis_id:
-            update_posture_analysis_result(analysis_id, analysis_result, 'analyzed')
+            update_posture_analysis_result(analysis_id, analysis_result, 'analyzed', author_id=uid)
         
         # Generate PDF report from the analysis results
         try:
@@ -463,7 +481,7 @@ def upload():
             json.dump(error_payload, f, ensure_ascii=False, indent=2)
             
         if analysis_id:
-            update_posture_analysis_result(analysis_id, {'error': analysis_error}, 'error')
+            update_posture_analysis_result(analysis_id, {'error': analysis_error}, 'error', author_id=uid)
             
     logger.info('Upload processed for user_id=%s, saved_photos=%s, analysis_ok=%s', uid, len(saved_photos), analysis_result is not None)
     return jsonify({
@@ -471,7 +489,7 @@ def upload():
         'saved_count': len(saved_photos),
         'analysis': analysis_result,
         'analysis_error': 'Analysis failed' if analysis_error else None,
-        'pdf_report': pdf_report,
+        'pdf_report': bool(pdf_report),
     })
 
 

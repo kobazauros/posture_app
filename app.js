@@ -1,7 +1,7 @@
 /**
  * Application bootstrap that wires together auth, form, camera, and capture modules.
  */
-import { bootstrapAuthFromUrl, getOrCreateClientId, initializeAuthSession } from './auth.js?v=24';
+import { bootstrapAuthFromUrl, getOrCreateClientId, initializeAuthSession } from './auth.js?v=25';
 import { attachFormValidation, validateForm } from './form.js?v=24';
 import { startCamera, switchCameraFacing } from './camera.js?v=24';
 import { bindCaptureHandlers, resetCaptureFlow, updateStepIndicator } from './capture.js?v=29';
